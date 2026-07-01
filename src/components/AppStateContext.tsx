@@ -65,11 +65,108 @@ interface AppStateContextType {
   // Dialog systems
   showAlert: (message: string, title?: string) => void;
   showConfirm: (message: string, onConfirm: () => void, onCancel?: () => void) => void;
+
+  // GitHub Integration
+  githubToken: string | null;
+  githubUser: { username: string; avatarUrl: string; profileUrl: string } | null;
+  connectGithub: () => Promise<boolean>;
+  disconnectGithub: () => void;
+  importStateData: (data: { suppliers?: any[], inventory?: any[], recipes?: any[], orders?: any[], foodCategories?: any[] }) => void;
 }
 
 const AppStateContext = createContext<AppStateContextType | undefined>(undefined);
 
 export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Dialog systems
+  const [alertDialog, setAlertDialog] = useState<{ isOpen: boolean; message: string; title: string }>({
+    isOpen: false,
+    message: '',
+    title: 'INFO // ข้อมูล'
+  });
+
+  const [confirmDialog, setConfirmDialog] = useState<{ isOpen: boolean; message: string; onConfirm: () => void; onCancel?: () => void }>({
+    isOpen: false,
+    message: '',
+    onConfirm: () => {},
+    onCancel: undefined
+  });
+
+  const showAlert = (message: string, title = 'INFO // ข้อมูล') => {
+    setAlertDialog({ isOpen: true, message, title });
+  };
+
+  const showConfirm = (message: string, onConfirm: () => void, onCancel?: () => void) => {
+    setConfirmDialog({
+      isOpen: true,
+      message,
+      onConfirm: () => {
+        onConfirm();
+        setConfirmDialog(prev => ({ ...prev, isOpen: false }));
+      },
+      onCancel: () => {
+        if (onCancel) onCancel();
+        setConfirmDialog(prev => ({ ...prev, isOpen: false }));
+      }
+    });
+  };
+
+  // GitHub States
+  const [githubToken, setGithubToken] = useState<string | null>(() => {
+    return localStorage.getItem('github_token');
+  });
+  const [githubUser, setGithubUser] = useState<{ username: string; avatarUrl: string; profileUrl: string } | null>(() => {
+    const cached = localStorage.getItem('github_user');
+    return cached ? JSON.parse(cached) : null;
+  });
+
+  const connectGithub = async (): Promise<boolean> => {
+    try {
+      const response = await fetch('/api/auth/github/url');
+      if (!response.ok) {
+        throw new Error('ไม่สามารถดึงลิงก์เชื่อมต่อ GitHub จากเซิร์ฟเวอร์ได้');
+      }
+      const { url } = await response.json();
+
+      const authWindow = window.open(url, 'github_oauth_popup', 'width=600,height=700');
+      if (!authWindow) {
+        showAlert('กรุณาเปิดสิทธิ์ให้เว็บบราวเซอร์เปิดป๊อปอัพ (Popups Allowed) เพื่อเชื่อมต่อ GitHub API', 'POPUP BLOCKED // ป๊อปอัปถูกบล็อก');
+        return false;
+      }
+      return true;
+    } catch (e: any) {
+      console.error('Error connecting to GitHub:', e);
+      showAlert(`เกิดความผิดพลาดในการเชื่อมต่อ: ${e.message || e}`, 'CONNECT FAILED // การเชื่อมต่อล้มเหลว');
+      return false;
+    }
+  };
+
+  const disconnectGithub = () => {
+    setGithubToken(null);
+    setGithubUser(null);
+    localStorage.removeItem('github_token');
+    localStorage.removeItem('github_user');
+    showAlert('ยกเลิกการเชื่อมต่อกับบัญชี GitHub ของคุณเรียบร้อยแล้ว', 'DISCONNECT SUCCESS // ยกเลิกเชื่อมต่อแล้ว');
+  };
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      const origin = event.origin;
+      if (!origin.endsWith('.run.app') && !origin.includes('localhost') && !origin.includes('127.0.0.1')) {
+        return;
+      }
+      if (event.data?.type === 'GITHUB_AUTH_SUCCESS') {
+        const { token, user } = event.data;
+        setGithubToken(token);
+        setGithubUser(user);
+        localStorage.setItem('github_token', token);
+        localStorage.setItem('github_user', JSON.stringify(user));
+        showAlert(`เชื่อมต่อกับบัญชี GitHub "${user.username}" สำเร็จเรียบร้อย!`, 'GITHUB CONNECTED // เชื่อมต่อสำเร็จ');
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
   // Load initial state from localStorage if available
   const [suppliers, setSuppliers] = useState<Supplier[]>(() => {
     const local = localStorage.getItem('rest_suppliers');
@@ -143,48 +240,6 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return local ? JSON.parse(local) : initialFoodCategories;
   });
 
-  // Custom alert/confirm dialog states
-  const [alertDialog, setAlertDialog] = useState<{ isOpen: boolean; title: string; message: string }>({
-    isOpen: false,
-    title: 'แจ้งเตือน (SYSTEM ALERT)',
-    message: ''
-  });
-
-  const [confirmDialog, setConfirmDialog] = useState<{
-    isOpen: boolean;
-    message: string;
-    onConfirm: (() => void) | null;
-    onCancel: (() => void) | null;
-  }>({
-    isOpen: false,
-    message: '',
-    onConfirm: null,
-    onCancel: null
-  });
-
-  const showAlert = (message: string, title: string = 'แจ้งเตือน (SYSTEM NOTICE)') => {
-    setAlertDialog({
-      isOpen: true,
-      title,
-      message
-    });
-  };
-
-  const showConfirm = (message: string, onConfirm: () => void, onCancel?: () => void) => {
-    setConfirmDialog({
-      isOpen: true,
-      message,
-      onConfirm: () => {
-        onConfirm();
-        setConfirmDialog({ isOpen: false, message: '', onConfirm: null, onCancel: null });
-      },
-      onCancel: () => {
-        if (onCancel) onCancel();
-        setConfirmDialog({ isOpen: false, message: '', onConfirm: null, onCancel: null });
-      }
-    });
-  };
-
   // Save state to localStorage whenever it changes
   useEffect(() => {
     localStorage.setItem('rest_suppliers', JSON.stringify(suppliers));
@@ -247,6 +302,30 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const logout = () => {
     setIsAuthenticated(false);
     showAlert('ออกจากระบบจัดซื้อและจัดการซัพพลายเออร์สำเร็จ', 'ออกจากระบบสำเร็จ');
+  };
+
+  const importStateData = (data: { suppliers?: any[], inventory?: any[], recipes?: any[], orders?: any[], foodCategories?: any[] }) => {
+    if (data.suppliers) {
+      setSuppliers(data.suppliers);
+      localStorage.setItem('rest_suppliers', JSON.stringify(data.suppliers));
+    }
+    if (data.inventory) {
+      setInventory(data.inventory);
+      localStorage.setItem('rest_inventory', JSON.stringify(data.inventory));
+    }
+    if (data.recipes) {
+      setRecipes(data.recipes);
+      localStorage.setItem('rest_recipes', JSON.stringify(data.recipes));
+    }
+    if (data.orders) {
+      setOrders(data.orders);
+      localStorage.setItem('rest_orders', JSON.stringify(data.orders));
+    }
+    if (data.foodCategories) {
+      setFoodCategories(data.foodCategories);
+      localStorage.setItem('rest_food_categories', JSON.stringify(data.foodCategories));
+    }
+    showAlert('ทำการนำเข้าและกู้คืนข้อมูลระบบเสร็จสิ้นเรียบร้อย!', 'SYNC SUCCESS // นำเข้าข้อมูลสำเร็จ');
   };
 
   // Cart Operations
@@ -669,7 +748,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       updateTeamMember,
       deleteTeamMember,
       showAlert,
-      showConfirm
+      showConfirm,
+      githubToken,
+      githubUser,
+      connectGithub,
+      disconnectGithub,
+      importStateData
     }}>
       {children}
 

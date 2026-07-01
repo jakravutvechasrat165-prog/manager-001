@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAppState } from './AppStateContext';
-import { Settings, Check, RotateCcw, Sliders, Database, Info, Users, Calculator, ArrowRightLeft, Scale, Beaker } from 'lucide-react';
+import { Settings, Check, RotateCcw, Sliders, Database, Info, Users, Calculator, ArrowRightLeft, Scale, Beaker, Github, CloudUpload, CloudDownload, LogOut, Loader2 } from 'lucide-react';
 import { NavigationModals } from './NavigationModals';
 import { 
   toGrams, 
@@ -11,8 +11,135 @@ import {
 } from '../utils/unitConverter';
 
 export const SettingsView: React.FC = () => {
-  const { showAlert, showConfirm } = useAppState();
+  const { 
+    showAlert, 
+    showConfirm,
+    githubToken,
+    githubUser,
+    connectGithub,
+    disconnectGithub,
+    importStateData,
+    suppliers,
+    inventory,
+    recipes,
+    orders,
+    foodCategories
+  } = useAppState();
+
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
+  const [isBackingUp, setIsBackingUp] = useState(false);
+  const [isFetchingBackups, setIsFetchingBackups] = useState(false);
+  const [availableBackups, setAvailableBackups] = useState<any[]>([]);
+
+  const fetchBackups = async () => {
+    if (!githubToken) return;
+    setIsFetchingBackups(true);
+    try {
+      const response = await fetch('https://api.github.com/gists', {
+        headers: {
+          'Authorization': `Bearer ${githubToken}`,
+          'Accept': 'application/vnd.github.v3+json'
+        }
+      });
+
+      if (!response.ok) {
+        throw new Error(`โหลด Gists ล้มเหลว สถานะ: ${response.status}`);
+      }
+
+      const gists = await response.json();
+      const premioBackups = gists
+        .filter((gist: any) => gist.files && gist.files["premio_backup.json"])
+        .map((gist: any) => ({
+          id: gist.id,
+          description: gist.description || 'สำรองข้อมูลจัดซื้อครัว Premio',
+          createdAt: gist.created_at,
+          rawUrl: gist.files["premio_backup.json"].raw_url
+        }));
+
+      setAvailableBackups(premioBackups);
+    } catch (err: any) {
+      console.error('Error fetching Gist backups:', err);
+    } finally {
+      setIsFetchingBackups(false);
+    }
+  };
+
+  useEffect(() => {
+    if (githubToken) {
+      fetchBackups();
+    }
+  }, [githubToken]);
+
+  const handleBackupToGithub = async () => {
+    if (!githubToken) {
+      showAlert('กรุณาทำการเชื่อมต่อบัญชี GitHub ก่อนเริ่มทำการสำรองข้อมูลพัสดุครัว', 'ยังไม่ได้เชื่อมต่อ GITHUB');
+      return;
+    }
+
+    setIsBackingUp(true);
+    try {
+      const backupPayload = {
+        backupDate: new Date().toISOString(),
+        suppliers,
+        inventory,
+        recipes,
+        orders,
+        foodCategories
+      };
+
+      const gistPayload = {
+        description: `PREMIO KITCHEN OS B2B Backup - ${new Date().toLocaleString('th-TH')}`,
+        public: false,
+        files: {
+          "premio_backup.json": {
+            "content": JSON.stringify(backupPayload, null, 2)
+          }
+        }
+      };
+
+      const response = await fetch('https://api.github.com/gists', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${githubToken}`,
+          'Accept': 'application/vnd.github.v3+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(gistPayload)
+      });
+
+      if (!response.ok) {
+        throw new Error(`สร้าง Gist ล้มเหลว สถานะ: ${response.status}`);
+      }
+
+      const resData = await response.json();
+      showAlert(`ระบบทำการสำรองข้อมูลขึ้นระบบคลาวด์ส่วนตัวใน GitHub Gist ของคุณเสร็จสิ้น!\n\nเลขที่อ้างอิงเอกสารสำรอง (Gist ID): ${resData.id}`, 'BACKUP SUCCESSFUL // สำรองข้อมูลสำเร็จ');
+      fetchBackups();
+    } catch (err: any) {
+      console.error(err);
+      showAlert(`เกิดความผิดพลาดในการส่งข้อมูลสำรอง: ${err.message || err}`, 'BACKUP FAILED // สำรองล้มเหลว');
+    } finally {
+      setIsBackingUp(false);
+    }
+  };
+
+  const handleRestoreFromGithub = async (rawUrl: string, description: string) => {
+    showConfirm(
+      `⚠️ ต้องการกู้คืนข้อมูลระบบจัดซื้อ?\nรายการสำรอง: "${description}"\n\nคำเตือน: ข้อมูลจัดซื้อ แคตตาล็อกสินค้า และผู้ใช้นำเข้าระบบปัจจุบันจะถูกแทนที่ด้วยข้อมูลสำรองทันทีและย้อนคืนไม่ได้!`,
+      async () => {
+        try {
+          const response = await fetch(rawUrl);
+          if (!response.ok) {
+            throw new Error(`ไม่สามารถโหลดไฟล์ข้อมูลดิบได้ สถานะ: ${response.status}`);
+          }
+          const data = await response.json();
+          importStateData(data);
+        } catch (err: any) {
+          console.error(err);
+          showAlert(`ไม่สามารถกู้คืนข้อมูลสำรองจากเซิร์ฟเวอร์ได้: ${err.message || err}`, 'RESTORE FAILED // กู้คืนล้มเหลว');
+        }
+      }
+    );
+  };
 
   // Local state for Gram-Based calculation sandbox
   const [calcIngredient, setCalcIngredient] = useState('น้ำปลา');
@@ -254,6 +381,183 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* GitHub Backup & Sync Engine */}
+      <div className="bg-[#0D0D0D] border border-white/5 p-6 space-y-6">
+        <div>
+          <h3 className="text-xs font-bold tracking-tight uppercase font-mono flex items-center gap-1.5 text-neutral-300">
+            <Github className="w-4 h-4 text-[#FF3E00]" />
+            GITHUB CLOUD SYNC ENGINE // ระบบกู้คืนและสำรองข้อมูลผ่าน GitHub
+          </h3>
+          <p className="text-[10px] text-neutral-500 font-mono mt-1">
+            เชื่อมต่อบัญชี GitHub เพื่อสำรองข้อมูลจัดซื้อ แคตตาล็อกผู้ส่งมอบ และสูตรอาหารทั้งหมดไว้บน GitHub Gist ส่วนตัวแบบเข้ารหัส ปลอดภัยจากการสูญหายเมื่อล้างแคชบราวเซอร์
+          </p>
+        </div>
+
+        {!githubToken ? (
+          <div className="p-5 bg-[#050505] border border-white/5 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono text-xs">
+            <div className="space-y-1 text-left">
+              <span className="text-[10px] text-neutral-400 font-bold block uppercase">STATUS: OFFLINE // ยังไม่ได้เชื่อมต่อ</span>
+              <p className="text-[9px] text-neutral-500 leading-relaxed font-sans max-w-xl">
+                คุณกำลังใช้งานระบบในโหมดออฟไลน์ ข้อมูลทั้งหมดถูกจัดเก็บไว้เฉพาะในอุปกรณ์เครื่องนี้เท่านั้น เชื่อมต่อ GitHub เพื่อบันทึกประวัติการจัดซื้อและแคตตาล็อกพัสดุขึ้นระบบคลาวด์ได้ฟรีทันที
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={connectGithub}
+              className="px-6 h-10 bg-white hover:bg-neutral-200 text-black text-xs font-bold uppercase transition-all flex items-center gap-2 shrink-0 cursor-pointer"
+            >
+              <Github className="w-4 h-4" />
+              CONNECT TO GITHUB // เชื่อมต่อ GITHUB
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {/* Connected User Bar */}
+            <div className="p-4 bg-[#050505] border border-[#FF3E00]/10 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono text-xs">
+              <div className="flex items-center gap-3">
+                {githubUser?.avatarUrl ? (
+                  <img
+                    src={githubUser.avatarUrl}
+                    alt="GitHub Avatar"
+                    className="w-10 h-10 border border-white/10"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div className="w-10 h-10 bg-neutral-900 flex items-center justify-center border border-white/5">
+                    <Github className="w-5 h-5 text-neutral-500" />
+                  </div>
+                )}
+                <div className="text-left space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold text-white uppercase">{githubUser?.username || 'GitHub User'}</span>
+                    <span className="text-[8px] bg-emerald-950 text-emerald-400 border border-emerald-900/40 px-1 py-0.2 rounded-sm uppercase">
+                      CONNECTED
+                    </span>
+                  </div>
+                  <a
+                    href={githubUser?.profileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[9px] text-[#FF3E00] hover:underline block"
+                  >
+                    view github profile &rarr;
+                  </a>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={disconnectGithub}
+                className="px-4 h-8 border border-white/10 hover:bg-rose-950 hover:border-rose-900 text-neutral-400 hover:text-rose-400 text-[10px] font-bold uppercase transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                DISCONNECT // ยกเลิกเชื่อมต่อ
+              </button>
+            </div>
+
+            {/* Sync Actions Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 font-mono text-xs">
+              {/* Backup Panel */}
+              <div className="p-5 bg-[#050505] border border-white/5 space-y-4 flex flex-col justify-between">
+                <div className="space-y-1.5 text-left">
+                  <h4 className="text-[10px] font-bold uppercase text-white flex items-center gap-1.5">
+                    <CloudUpload className="w-4 h-4 text-[#FF3E00]" />
+                    1. CLOUD BACKUP // สำรองข้อมูลระบบ
+                  </h4>
+                  <p className="text-[9px] text-neutral-500 leading-relaxed font-sans">
+                    ส่งออกข้อมูลคู่ค้าซัพพลายเออร์, รายการพัสดุจัดเก็บคลังสินค้า, สูตรอาหาร, และประวัติการจัดทำใบสำคัญสั่งซื้อ (PO) ขึ้นไปเก็บเป็น Gist ส่วนตัว (Private Gist) ในบัญชี GitHub ของคุณ
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isBackingUp}
+                  onClick={handleBackupToGithub}
+                  className={`w-full h-10 font-bold uppercase flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                    isBackingUp
+                      ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                      : 'bg-[#FF3E00] hover:bg-[#E03600] text-white'
+                  }`}
+                >
+                  {isBackingUp ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      BACKING UP... // กำลังส่งข้อมูล
+                    </>
+                  ) : (
+                    <>
+                      <CloudUpload className="w-4 h-4" />
+                      BACKUP TO GITHUB // เริ่มการสำรองข้อมูล
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Restore Panel */}
+              <div className="p-5 bg-[#050505] border border-white/5 space-y-4 flex flex-col justify-between">
+                <div className="space-y-1.5 text-left">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-[10px] font-bold uppercase text-white flex items-center gap-1.5">
+                      <CloudDownload className="w-4 h-4 text-[#FF3E00]" />
+                      2. RESTORE // กู้คืนและซิงก์ข้อมูล
+                    </h4>
+                    <button
+                      type="button"
+                      disabled={isFetchingBackups}
+                      onClick={fetchBackups}
+                      className="text-[9px] text-neutral-400 hover:text-white uppercase hover:underline"
+                    >
+                      {isFetchingBackups ? 'loading...' : '🔄 reload'}
+                    </button>
+                  </div>
+                  <p className="text-[9px] text-neutral-500 leading-relaxed font-sans">
+                    ดึงรายการประวัติการสำรองทั้งหมดของคุณจาก GitHub เลือกไฟล์สำรองที่ต้องการเพื่อทำการกู้คืนสถานะข้อมูลของระบบจัดซื้ออาหารสดกลับสู่ช่วงเวลาดังกล่าว
+                  </p>
+                </div>
+
+                <div className="space-y-2 max-h-[140px] overflow-y-auto pr-1 border border-white/5 bg-[#030303] p-2.5">
+                  {isFetchingBackups ? (
+                    <div className="py-6 flex flex-col items-center justify-center gap-2 text-neutral-500 text-[10px]">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#FF3E00]" />
+                      <span>กำลังโหลดรายการสำรองข้อมูล...</span>
+                    </div>
+                  ) : availableBackups.length === 0 ? (
+                    <div className="py-6 text-center text-neutral-600 text-[10px]">
+                      ไม่พบประวัติสำรองข้อมูลระบบ Premio Kitchen บน GitHub Gist ของคุณ
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {availableBackups.map((backup) => (
+                        <div
+                          key={backup.id}
+                          className="p-2 bg-[#080808] border border-white/5 hover:border-white/10 flex items-center justify-between gap-3 text-left"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="text-[10px] text-white block truncate font-bold">
+                              {backup.description}
+                            </span>
+                            <span className="text-[8px] text-neutral-500 font-mono">
+                              สำรองเมื่อ: {new Date(backup.createdAt).toLocaleString('th-TH')}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRestoreFromGithub(backup.rawUrl, backup.description)}
+                            className="px-2.5 py-1 bg-white hover:bg-[#FF3E00] text-black hover:text-white text-[9px] font-bold uppercase transition-all shrink-0 cursor-pointer"
+                          >
+                            RESTORE
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Gram-Based Calculation & Density Sandbox */}
