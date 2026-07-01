@@ -1,0 +1,8 @@
+{
+  "name": "KitchenScale AI",
+  "description": "B2B Culinary Inventory, Procurement, and Cost Management System for Professional Kitchens.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
